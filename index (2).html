@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S3 file manager</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { font: 16px system-ui, sans-serif; max-width: 40rem; margin: auto; padding: .75rem; }
+  input, button { font: inherit; min-height: 44px; padding: .5rem .75rem; border-radius: 8px; }
+  input { width: 100%; margin-bottom: .5rem; border: 1px solid #8886; }
+  button { border: 0; background: #1c5c6b; color: #fff; }
+  button.del { background: #a33; }
+  ul { list-style: none; padding: 0; }
+  li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: .5rem;
+       padding: .5rem 0; border-bottom: 1px solid #8884; align-items: center; }
+  li img, .icon { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
+  .icon { display: grid; place-items: center; background: #8883; font-size: .8rem; }
+  li span { overflow-wrap: anywhere; }
+  .actions { display: flex; gap: .25rem; }
+  .actions button { width: 40px; padding: 0; }
+  #status { position: sticky; top: 0; background: Canvas; margin: 0; padding: .25rem 0; min-height: 1.8em; }
+</style>
+</head>
+<body>
+<p id="status" role="status">Loading…</p>
+
+<section id="login">
+  <h1>Sign in to S3</h1>
+  <input id="key" placeholder="Access key ID" autocomplete="off" autocapitalize="none">
+  <input id="secret" type="password" placeholder="Secret access key" autocomplete="off">
+  <input id="region" value="ap-south-1" placeholder="Region">
+  <input id="bucket" placeholder="Bucket name" autocapitalize="none">
+  <button id="signin" disabled>Sign in</button>
+</section>
+
+<section id="app" hidden>
+  <button id="signout">Sign out</button>
+  <h2>Upload</h2>
+  <input id="picker" type="file" multiple>
+  <button id="upload">Upload</button>
+
+  <div id="folderBox" hidden>
+    <h2>Device folder</h2>
+    <button id="folder">Choose folder</button>
+    <ul id="local"></ul>
+  </div>
+
+  <h2>Bucket files</h2>
+  <button id="refresh">Refresh</button>
+  <ul id="remote"></ul>
+  <button id="more" hidden>Load more</button>
+</section>
+
+<script type="module">
+import { S3Client, ListObjectsV2Command, PutObjectCommand, GetObjectCommand, DeleteObjectCommand }
+  from "https://cdn.jsdelivr.net/npm/@aws-sdk/client-s3@3.600.0/+esm";
+import { getSignedUrl }
+  from "https://cdn.jsdelivr.net/npm/@aws-sdk/s3-request-presigner@3.600.0/+esm";
+
+const $ = id => document.getElementById(id);
+const thumbKey = key => `thumbs/${key}.jpg`;
+let s3, Bucket, dir;
+
+async function run(task) {
+  $("status").textContent = "Working…";
+  try { $("status").textContent = (await task()) || "Done"; }
+  catch (e) { $("status").textContent = "Error: " + (e.message || e.name); }
+}
+
+const signed = (Key, extra = {}) =>
+  getSignedUrl(s3, new GetObjectCommand({ Bucket, Key, ...extra }), { expiresIn: 3600 });
+
+function row(list, name, thumbUrl, actions) {
+  const li = document.createElement("li");
+  const pic = document.createElement(thumbUrl ? "img" : "div");
+  if (thumbUrl) {
+    pic.alt = "";
+    pic.loading = "lazy";
+    pic.onerror = () => {
+      const icon = document.createElement("div");
+      icon.className = "icon";
+      icon.textContent = "File";
+      pic.replaceWith(icon);
+    };
+    pic.src = thumbUrl;
+  }
+  else { pic.className = "icon"; pic.textContent = "File"; }
+  const span = document.createElement("span");
+  span.textContent = name;
+  const box = document.createElement("div");
+  box.className = "actions";
+  for (const [label, fn] of actions) {
+    const b = document.createElement("button");
+    b.textContent = { View: "👁", Download: "⬇️", Upload: "⬆️", Delete: "🗑️" }[label];
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    if (label === "Delete") b.className = "del";
+    b.onclick = () => run(fn);
+    box.append(b);
+  }
+  li.append(pic, span, box);
+  $(list).append(li);
+  return li;
+}
+
+const isImage = key => /\.(jpe?g|png|gif|webp|bmp|avif|heic)$/i.test(key);
+const isVideo = key => /\.(mp4|m4v|mov|webm|avi)$/i.test(key);
+
+async function view(key) {
+  // open the tab before any await, or the browser blocks it as a popup
+  const tab = window.open("", "_blank");
+  if (!tab) throw new Error("Allow pop-ups to view files");
+  tab.opener = null;
+  const url = await signed(key);
+  if (isImage(key)) { tab.location.replace(url); return "Opened"; }
+
+  const d = tab.document;
+  d.title = key;
+  const meta = d.createElement("meta");
+  meta.name = "viewport";
+  meta.content = "width=device-width, initial-scale=1";
+  d.head.append(meta);
+  d.body.style.cssText = "margin:0;background:#000;color:#fff;font:16px system-ui;text-align:center";
+  const video = d.createElement("video");
+  video.controls = video.autoplay = video.playsInline = true;
+  video.style.cssText = "width:100%;height:85vh";
+  const name = d.createElement("p");
+  name.textContent = key;
+  video.onerror = () => {
+    name.textContent = `This browser can't play ${key}. Download it and use a player such as VLC.`;
+  };
+  d.body.append(video, name);
+  video.src = url;
+  return "Opened";
+}
+
+async function download(key) {
+  const name = key.split("/").pop();
+  const a = document.createElement("a");
+  a.href = await signed(key, {
+    ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(name)}`
+  });
+  a.click();
+  return "Download started";
+}
+
+let token, more = false, loading = false, version = 0;
+
+async function addRemote(o) {
+  const key = o.Key, t = thumbKey(key);
+  const media = /\.(jpe?g|png|gif|webp|bmp|avif|heic|mp4|m4v|mov|webm|avi)$/i.test(key);
+  const thumb = media ? await signed(t) : null;
+  return () => {
+    const li = row("remote", `${key} (${(o.Size / 1024).toFixed(1)} KB)`, thumb, [
+      ...(isImage(key) || isVideo(key) ? [["View", () => view(key)]] : []),
+      ["Download", () => download(key)],
+      ["Delete", async () => {
+        if (!confirm(`Delete ${key} from the bucket?`)) return "Cancelled";
+        await s3.send(new DeleteObjectCommand({ Bucket, Key: key }));
+        await s3.send(new DeleteObjectCommand({ Bucket, Key: t }));
+        li.remove();
+      }]
+    ]);
+  };
+}
+
+// Fetches and shows the next 50 files
+async function loadMore() {
+  if (loading || !more) return;
+  loading = true;
+  const mine = version;
+  try {
+    let next = token, hasMore = true;
+    const found = [];
+    while (hasMore && found.length < 50) {
+      const res = await s3.send(new ListObjectsV2Command({
+        Bucket, ContinuationToken: next, MaxKeys: 50 - found.length
+      }));
+      found.push(...(res.Contents || []).filter(
+        o => !o.Key.startsWith("thumbs/") && !o.Key.endsWith("/")));
+      next = res.NextContinuationToken;
+      hasMore = Boolean(next);
+    }
+    const draw = await Promise.all(found.map(addRemote));
+    if (mine !== version) return; // list was refreshed meanwhile
+    draw.forEach(d => d());
+    token = next;
+    more = hasMore;
+    $("more").hidden = !more;
+  } finally {
+    if (mine === version) loading = false;
+  }
+  // observe again, in case the button is still on screen
+  watcher.unobserve($("more"));
+  if (more) watcher.observe($("more"));
+}
+
+async function listRemote() {
+  version++;
+  token = undefined;
+  more = true;
+  loading = false;
+  $("remote").replaceChildren();
+  await loadMore();
+}
+
+// Resolves when the event fires; rejects on a media error or after 15 seconds
+function once(el, event) {
+  return new Promise((ok, fail) => {
+    const timer = setTimeout(fail, 15000);
+    el.addEventListener(event, () => { clearTimeout(timer); ok(); }, { once: true });
+    el.addEventListener("error", () => { clearTimeout(timer); fail(); }, { once: true });
+  });
+}
+
+function shrink(source, w, h) {
+  const scale = Math.min(1, 200 / Math.max(w, h));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w * scale));
+  c.height = Math.max(1, Math.round(h * scale));
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(source, 0, 0, c.width, c.height);
+  return new Promise(done => c.toBlob(done, "image/jpeg", 0.8));
+}
+
+// Returns a small JPEG, or null if the browser can't decode the file
+async function makeThumb(file) {
+  let url;
+  try {
+    if (file.type.startsWith("image/")) {
+      const img = await createImageBitmap(file);
+      return await shrink(img, img.width, img.height);
+    }
+    if (!file.type.startsWith("video/")) return null;
+    const v = document.createElement("video");
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = "auto";
+    url = URL.createObjectURL(file);
+    const loaded = once(v, "loadedmetadata");
+    v.src = url;
+    v.load();
+    await loaded;
+    const seeked = once(v, "seeked");
+    v.currentTime = Math.min(1, v.duration / 2) || 0.1;
+    await seeked;
+    if (!v.videoWidth) return null;
+    return await shrink(v, v.videoWidth, v.videoHeight);
+  } catch { return null; }
+  finally { if (url) URL.revokeObjectURL(url); }
+}
+
+async function send(Key, blob, type) {
+  await s3.send(new PutObjectCommand({
+    Bucket, Key, ContentType: type,
+    Body: new Uint8Array(await blob.arrayBuffer())
+  }));
+}
+
+async function put(file) {
+  await send(file.name, file, file.type || "application/octet-stream");
+  const thumb = await makeThumb(file);
+  if (thumb) await send(thumbKey(file.name), thumb, "image/jpeg");
+  // drop an old thumbnail if the new file has none
+  else await s3.send(new DeleteObjectCommand({ Bucket, Key: thumbKey(file.name) }));
+}
+
+async function listLocal() {
+  $("local").replaceChildren();
+  for await (const [name, handle] of dir.entries()) {
+    if (handle.kind !== "file") continue;
+    row("local", name, null, [
+      ["Upload", async () => { await put(await handle.getFile()); await listRemote(); }],
+      ["Delete", async () => {
+        if (!confirm(`Permanently delete ${name} from this device?`)) return "Cancelled";
+        await dir.removeEntry(name);
+        await listLocal();
+      }]
+    ]);
+  }
+}
+
+$("signin").onclick = () => run(async () => {
+  Bucket = $("bucket").value.trim();
+  s3 = new S3Client({
+    region: $("region").value.trim(),
+    credentials: {
+      accessKeyId: $("key").value.trim(),
+      secretAccessKey: $("secret").value.trim()
+    }
+  });
+  await listRemote();
+  $("secret").value = "";
+  $("login").hidden = true;
+  $("app").hidden = false;
+});
+
+$("upload").onclick = () => run(async () => {
+  const files = [...$("picker").files];
+  if (!files.length) throw new Error("Choose a file first");
+  if (!confirm("Upload? Bucket files with the same names will be replaced.")) return "Cancelled";
+  for (const f of files) await put(f);
+  $("picker").value = "";
+  await listRemote();
+});
+
+$("folder").onclick = () => run(async () => {
+  dir = await window.showDirectoryPicker({ mode: "readwrite" });
+  await listLocal();
+});
+
+const watcher = new IntersectionObserver(entries => {
+  if (entries[0].isIntersecting) run(loadMore);
+}, { rootMargin: "200px" });
+$("more").onclick = () => run(loadMore);
+$("refresh").onclick = () => run(listRemote);
+$("signout").onclick = () => location.reload();
+$("folderBox").hidden = !window.showDirectoryPicker;
+$("signin").disabled = false;
+$("status").textContent = "";
+</script>
+</body>
+</html>
