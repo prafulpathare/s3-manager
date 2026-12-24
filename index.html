@@ -217,7 +217,7 @@ function once(el, event) {
 }
 
 function shrink(source, w, h) {
-  const scale = Math.min(1, 200 / Math.max(w, h));
+  const scale = Math.min(1, 100 / Math.max(w, h));
   const c = document.createElement("canvas");
   c.width = Math.max(1, Math.round(w * scale));
   c.height = Math.max(1, Math.round(h * scale));
