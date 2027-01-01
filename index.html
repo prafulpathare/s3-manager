@@ -22,6 +22,8 @@
   .actions { display: flex; gap: .25rem; }
   .actions button { width: 40px; padding: 0; }
   #status { position: sticky; top: 0; background: Canvas; margin: 0; padding: .25rem 0; min-height: 1.8em; }
+  #drop { border: 2px dashed #8888; border-radius: 8px; padding: 1.5rem; text-align: center; }
+  body.dragging #drop { border-color: #1c8ca6; background: #1c8ca633; }
 </style>
 </head>
 <body>
@@ -39,6 +41,7 @@
 <section id="app" hidden>
   <button id="signout">Sign out</button>
   <h2>Upload</h2>
+  <div id="drop">Drag and drop files anywhere on this page, or choose them below</div>
   <input id="picker" type="file" multiple>
   <button id="upload">Upload</button>
 
@@ -217,7 +220,7 @@ function once(el, event) {
 }
 
 function shrink(source, w, h) {
-  const scale = Math.min(1, 100 / Math.max(w, h));
+  const scale = Math.min(1, 200 / Math.max(w, h));
   const c = document.createElement("canvas");
   c.width = Math.max(1, Math.round(w * scale));
   c.height = Math.max(1, Math.round(h * scale));
@@ -300,13 +303,50 @@ $("signin").onclick = () => run(async () => {
   $("app").hidden = false;
 });
 
+let uploading = false;
+
+async function uploadFiles(files) {
+  if (uploading) return "An upload is already running";
+  if (!confirm(`Upload ${files.length} file(s)? Bucket files with the same names will be replaced.`))
+    return "Cancelled";
+  uploading = true;
+  const failed = [];
+  try {
+    for (const [i, f] of files.entries()) {
+      $("status").textContent = `Uploading ${i + 1} of ${files.length}: ${f.name}`;
+      try { await put(f); }
+      catch (e) { failed.push(`${f.name} (${e.message || e.name})`); }
+    }
+    await listRemote();
+  } finally { uploading = false; }
+  if (failed.length) throw new Error("Failed: " + failed.join(", "));
+  return `Uploaded ${files.length} file(s)`;
+}
+
 $("upload").onclick = () => run(async () => {
   const files = [...$("picker").files];
   if (!files.length) throw new Error("Choose a file first");
-  if (!confirm("Upload? Bucket files with the same names will be replaced.")) return "Cancelled";
-  for (const f of files) await put(f);
-  $("picker").value = "";
-  await listRemote();
+  const result = await uploadFiles(files);
+  if (result.startsWith("Uploaded")) $("picker").value = "";
+  return result;
+});
+
+const hasFiles = e => e.dataTransfer.types.includes("Files");
+addEventListener("dragover", e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); // stops the browser opening the file instead
+  document.body.classList.add("dragging");
+});
+addEventListener("dragleave", e => {
+  if (!e.relatedTarget) document.body.classList.remove("dragging");
+});
+addEventListener("drop", e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  document.body.classList.remove("dragging");
+  const files = [...e.dataTransfer.files];
+  if ($("app").hidden || !files.length) return;
+  run(() => uploadFiles(files));
 });
 
 $("folder").onclick = () => run(async () => {
