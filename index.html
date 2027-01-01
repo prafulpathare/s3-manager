@@ -5,57 +5,86 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>S3 file manager</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light dark; --bg:#f4f4f4; --card:#fff; --fg:#111; --mut:#666; --line:#ddd; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0d0d0d; --card:#181818; --fg:#eee; --mut:#999; --line:#333; } }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { font: 16px system-ui, sans-serif; max-width: 40rem; margin: auto; padding: .75rem; }
-  input, button { font: inherit; min-height: 44px; padding: .5rem .75rem; border-radius: 8px; }
-  input { width: 100%; margin-bottom: .5rem; border: 1px solid #8886; }
-  button { border: 0; background: #1c5c6b; color: #fff; }
-  button.del { background: #a33; }
-  ul { list-style: none; padding: 0; }
-  li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: .5rem;
-       padding: .5rem 0; border-bottom: 1px solid #8884; align-items: center; }
-  li img, .icon { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
-  .icon { display: grid; place-items: center; background: #8883; font-size: .8rem; }
-  li span { overflow-wrap: anywhere; }
-  .actions { display: flex; gap: .25rem; }
-  .actions button { width: 40px; padding: 0; }
-  #status { position: sticky; top: 0; background: Canvas; margin: 0; padding: .25rem 0; min-height: 1.8em; }
-  #drop { border: 2px dashed #8888; border-radius: 8px; padding: 1.5rem; text-align: center; }
-  body.dragging #drop { border-color: #1c8ca6; background: #1c8ca633; }
+  body { margin: 0; font: 15px system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  h1, h2 { margin: 0 0 .75rem; } h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--mut); }
+  input, button { font: inherit; min-height: 44px; padding: .5rem .75rem; border-radius: 8px; border: 1px solid var(--line); }
+  input { width: 100%; background: var(--card); color: var(--fg); margin-bottom: .5rem; }
+  button { background: var(--fg); color: var(--bg); border-color: var(--fg); cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  #status { position: sticky; top: 0; z-index: 1; margin: 0; padding: .6rem 1rem; min-height: 2.5rem;
+            background: var(--card); border-bottom: 1px solid var(--line); color: var(--mut); overflow-wrap: anywhere; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; }
+  #login { max-width: 24rem; margin: 8vh auto; }
+  #login button, aside button, #more { width: 100%; }
+  #app { display: grid; gap: 1rem; padding: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  aside { display: grid; gap: 1rem; }
+  #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 1.25rem; text-align: center; color: var(--mut); margin-bottom: .5rem; }
+  body.dragging #drop { border-color: var(--fg); color: var(--fg); }
+  .bar { display: flex; gap: .5rem; } .bar input { flex: 1; min-width: 0; }
+  .bar button { margin-bottom: .5rem; }
+  ul { list-style: none; padding: 0; margin: 0 0 .75rem; display: grid; gap: .75rem;
+       grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  li { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  li img, .icon { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+  .icon { display: grid; place-items: center; background: var(--line); color: var(--mut); }
+  li span { padding: .5rem; font-size: .85rem; overflow-wrap: anywhere; flex: 1; }
+  .actions { display: flex; border-top: 1px solid var(--line); }
+  .actions button { flex: 1; padding: 0; border: 0; border-radius: 0; background: none; color: var(--fg); display: grid; place-items: center; }
+  .actions button:hover { background: var(--fg); color: var(--bg); }
+  img { filter: none; }
+  @media (orientation: landscape) and (min-width: 600px) {
+    #app { grid-template-columns: 15rem minmax(0, 1fr); }
+    #login { margin: 2vh auto; }
+  }
 </style>
 </head>
 <body>
 <p id="status" role="status">Loading…</p>
 
-<section id="login">
+<section id="login" class="panel">
   <h1>Sign in to S3</h1>
   <input id="key" placeholder="Access key ID" autocomplete="off" autocapitalize="none">
   <input id="secret" type="password" placeholder="Secret access key" autocomplete="off">
   <input id="region" value="ap-south-1" placeholder="Region">
   <input id="bucket" placeholder="Bucket name" autocapitalize="none">
+  <label style="display:block;margin:.25rem 0 .75rem">
+    <input id="remember" type="checkbox" checked style="width:auto;min-height:0;margin:0 .4rem 0 0">
+    Keep me signed in for 30 days (only on your own device)
+  </label>
   <button id="signin" disabled>Sign in</button>
 </section>
 
-<section id="app" hidden>
-  <button id="signout">Sign out</button>
-  <h2>Upload</h2>
-  <div id="drop">Drag and drop files anywhere on this page, or choose them below</div>
-  <input id="picker" type="file" multiple>
-  <button id="upload">Upload</button>
-
-  <div id="folderBox" hidden>
-    <h2>Device folder</h2>
-    <button id="folder">Choose folder</button>
-    <ul id="local"></ul>
-  </div>
-
-  <h2>Bucket files</h2>
-  <button id="refresh">Refresh</button>
-  <ul id="remote"></ul>
-  <button id="more" hidden>Load more</button>
-</section>
+<main id="app" hidden>
+  <aside>
+    <div class="panel">
+      <h2>Upload</h2>
+      <div id="drop">Drop files here or choose below</div>
+      <input id="picker" type="file" multiple>
+      <button id="upload">Upload</button>
+    </div>
+    <div id="folderBox" class="panel" hidden>
+      <h2>Device folder</h2>
+      <button id="folder">Choose folder</button>
+      <ul id="local"></ul>
+    </div>
+    <button id="signout">Sign out</button>
+  </aside>
+  <section>
+    <h2>Bucket files</h2>
+    <div class="bar">
+      <input id="search" type="search" placeholder="Search file names" aria-label="Search file names">
+      <button id="refresh">Refresh</button>
+    </div>
+    <ul id="remote"></ul>
+    <p id="empty" hidden>No matching files.</p>
+    <button id="more" hidden>Load more</button>
+  </section>
+</main>
 
 <script type="module">
 import { S3Client, ListObjectsV2Command, PutObjectCommand, GetObjectCommand, DeleteObjectCommand }
@@ -66,6 +95,12 @@ import { getSignedUrl }
 const $ = id => document.getElementById(id);
 const thumbKey = key => `thumbs/${key}.jpg`;
 let s3, Bucket, dir;
+const ICONS = {
+  View: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+  Download: "M12 3v12m-5-5 5 5 5-5M4 21h16",
+  Upload: "M12 16V4M7 9l5-5 5 5M4 21h16",
+  Delete: "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"
+};
 
 async function run(task) {
   $("status").textContent = "Working…";
@@ -97,10 +132,9 @@ function row(list, name, thumbUrl, actions) {
   box.className = "actions";
   for (const [label, fn] of actions) {
     const b = document.createElement("button");
-    b.textContent = { View: "👁", Download: "⬇️", Upload: "⬆️", Delete: "🗑️" }[label];
+    b.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="${ICONS[label]}"/></svg>`;
     b.title = label;
     b.setAttribute("aria-label", label);
-    if (label === "Delete") b.className = "del";
     b.onclick = () => run(fn);
     box.append(b);
   }
@@ -150,7 +184,7 @@ async function download(key) {
   return "Download started";
 }
 
-let token, more = false, loading = false, version = 0;
+let token, more = false, loading = false, version = 0, pending = [];
 
 async function addRemote(o) {
   const key = o.Key, t = thumbKey(key);
@@ -170,33 +204,34 @@ async function addRemote(o) {
   };
 }
 
-// Fetches and shows the next 50 files
+// Shows the next 50 files that match the search
 async function loadMore() {
   if (loading || !more) return;
   loading = true;
-  const mine = version;
+  const mine = version, queue = pending;
+  const query = $("search").value.trim().toLowerCase();
   try {
-    let next = token, hasMore = true;
-    const found = [];
-    while (hasMore && found.length < 50) {
+    let hasMore = token !== null;
+    while (hasMore && queue.length < 50) {
+      // a search has to scan the whole bucket, so use bigger requests
       const res = await s3.send(new ListObjectsV2Command({
-        Bucket, ContinuationToken: next, MaxKeys: 50 - found.length
+        Bucket, ContinuationToken: token, MaxKeys: query ? 1000 : 50
       }));
-      found.push(...(res.Contents || []).filter(
-        o => !o.Key.startsWith("thumbs/") && !o.Key.endsWith("/")));
-      next = res.NextContinuationToken;
-      hasMore = Boolean(next);
+      if (mine !== version) return; // a new search or refresh started
+      queue.push(...(res.Contents || []).filter(o => !o.Key.startsWith("thumbs/")
+        && !o.Key.endsWith("/") && o.Key.toLowerCase().includes(query)));
+      token = res.NextContinuationToken || null;
+      hasMore = token !== null;
     }
-    const draw = await Promise.all(found.map(addRemote));
-    if (mine !== version) return; // list was refreshed meanwhile
+    const draw = await Promise.all(queue.splice(0, 50).map(addRemote));
+    if (mine !== version) return;
     draw.forEach(d => d());
-    token = next;
-    more = hasMore;
+    more = hasMore || queue.length > 0;
     $("more").hidden = !more;
+    $("empty").hidden = more || $("remote").children.length > 0;
   } finally {
     if (mine === version) loading = false;
   }
-  // observe again, in case the button is still on screen
   watcher.unobserve($("more"));
   if (more) watcher.observe($("more"));
 }
@@ -204,8 +239,11 @@ async function loadMore() {
 async function listRemote() {
   version++;
   token = undefined;
+  pending = [];
   more = true;
   loading = false;
+  $("more").hidden = true;
+  $("empty").hidden = true;
   $("remote").replaceChildren();
   await loadMore();
 }
@@ -220,7 +258,7 @@ function once(el, event) {
 }
 
 function shrink(source, w, h) {
-  const scale = Math.min(1, 200 / Math.max(w, h));
+  const scale = Math.min(1, 400 / Math.max(w, h));
   const c = document.createElement("canvas");
   c.width = Math.max(1, Math.round(w * scale));
   c.height = Math.max(1, Math.round(h * scale));
@@ -288,20 +326,53 @@ async function listLocal() {
   }
 }
 
-$("signin").onclick = () => run(async () => {
-  Bucket = $("bucket").value.trim();
-  s3 = new S3Client({
-    region: $("region").value.trim(),
-    credentials: {
-      accessKeyId: $("key").value.trim(),
-      secretAccessKey: $("secret").value.trim()
-    }
-  });
+const SESSION = "s3-session";
+const MAX_AGE = 30 * 24 * 60 * 60 * 1000;
+let expires = Infinity;
+
+const forget = () => { try { localStorage.removeItem(SESSION); } catch {} };
+
+function savedSession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION));
+    if (saved && saved.expires > Date.now()) return saved;
+  } catch {}
+  forget();
+  return null;
+}
+
+async function connect({ region, bucket, accessKeyId, secretAccessKey }) {
+  Bucket = bucket;
+  s3 = new S3Client({ region, credentials: { accessKeyId, secretAccessKey } });
   await listRemote();
   $("secret").value = "";
   $("login").hidden = true;
   $("app").hidden = false;
+}
+
+$("signin").onclick = () => run(async () => {
+  const session = {
+    accessKeyId: $("key").value.trim(),
+    secretAccessKey: $("secret").value.trim(),
+    region: $("region").value.trim(),
+    bucket: $("bucket").value.trim(),
+    expires: Date.now() + MAX_AGE
+  };
+  await connect(session); // only working keys get saved
+  expires = session.expires;
+  if (!$("remember").checked) return forget();
+  try { localStorage.setItem(SESSION, JSON.stringify(session)); }
+  catch { return "Signed in, but this browser would not save the session"; }
 });
+
+// end an open page too once its 30 days are up
+function checkExpiry() {
+  if (Date.now() < expires) return;
+  forget();
+  location.reload();
+}
+setInterval(checkExpiry, 60000);
+document.addEventListener("visibilitychange", checkExpiry);
 
 let uploading = false;
 
@@ -358,11 +429,31 @@ const watcher = new IntersectionObserver(entries => {
   if (entries[0].isIntersecting) run(loadMore);
 }, { rootMargin: "200px" });
 $("more").onclick = () => run(loadMore);
+let typing;
+$("search").oninput = () => {
+  clearTimeout(typing);
+  typing = setTimeout(() => run(listRemote), 400);
+};
 $("refresh").onclick = () => run(listRemote);
-$("signout").onclick = () => location.reload();
+$("signout").onclick = () => { forget(); location.reload(); };
 $("folderBox").hidden = !window.showDirectoryPicker;
 $("signin").disabled = false;
 $("status").textContent = "";
+
+const saved = savedSession();
+if (saved) {
+  expires = saved.expires;
+  $("login").hidden = true;
+  run(async () => {
+    try { await connect(saved); }
+    catch (e) {
+      // drop rejected keys; keep the session if it was only a network problem
+      if (e.$metadata?.httpStatusCode === 403) forget();
+      $("login").hidden = false;
+      throw e;
+    }
+  });
+}
 </script>
 </body>
 </html>
